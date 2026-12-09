@@ -1,0 +1,47 @@
+# 機微・大容量ファイルのコミット防止（公開リポジトリ用）
+# モデル・重み・データベース类
+*.gguf
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.onnx
+*.ckpt
+*.parquet
+*.sqlite
+*.sqlite3
+*.db
+*.aivmx
+
+# 秘密・環境
+.env
+.env.*
+*.pem
+*.key
+*_rsa
+*_ed25519
+secrets.*
+credentials*
+
+# OS・エディタ産物
+.DS_Store
+._*
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# 実行結果・内部記録（公開対象外）
+ab_results/
+GUARD_*.json
+AB_compare_*.md
+*.log
+manual-*.json
+*.bak
+enc_exempt.txt
+
+# アーカイブ・参照資産
+*.zip
+archive_reference/

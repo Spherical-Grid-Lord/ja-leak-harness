@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""出口調整モジュール（汎用公開版）
+
+LLM の出力に決定論的な後処理を適用し、言語ルール違反を修復する。
+設計原則（ユーザー明示ルール・2026-12-09）:
+  - 削除・要約・再生成は行わない。一字ずつ／一区画ずつの置換のみ。
+    （再生成ループは出力内容を変質させるため意図的に不使用）
+  - 置換は決定論的（同じ入力なら常に同じ出力）。
+
+2 種類の調整:
+  1. E3（簡体字）救済: check_ja の FIX_MAP（簡体字→日本語新字体）を適用。
+     2 文字以上の熟語を 1 文字より先に適用する（キー長さ降順の順序制御）。
+  2. E2（裸の英字識別子）救済: 量子化ラベル（`Q5_K_M` 様式）と
+     連続英単語（3 語以上の大文字始まり）をバッククォートで囲み、
+     インラインコード豁免の範囲に入れる。E2 はインラインコードを豁免する
+     設計のため、この包囲は「削除ではない」格式の救済である。
+
+使い方:
+  python3 scripts/exit_adjust.py --demo   # 自己テスト（標準出力に結果）
+  その他モジュールから: from exit_adjust import exit_adjust
+
+注意: E3 にはインラインコード豁免がないため、バッククォート包囲では
+  簡体字は治らない。簡体字は FIX_MAP 置換（このモジュールの機能 1）で扱う。
+"""
+import argparse
+import importlib.util
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+# check_ja.py から FIX_MAP を読み込む（同一ディレクトリ・単一正本）
+_spec = importlib.util.spec_from_file_location("cj_mod", os.path.join(HERE, "check_ja.py"))
+_cj = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_cj)
+FIX_MAP = _cj.FIX_MAP
+
+# E2 救済用のパターン
+QUANT_RE = re.compile(r'\b[QI]\d+_[A-Z0-9_]+\b')          # 量子化ラベル（`Q5_K_M`・`IQ3_S` 様式）
+ENGLISH_RUN_RE = re.compile(r'\b(?:[A-Z][a-z]+\s+){2,}[A-Z][a-z]+\b')  # 連続英単語（3 語以上）
+INLINE_CODE_RE = re.compile(r'`[^`]*`')                    # 既存インラインコード（二重包囲防止の保護対象）
+
+
+def exit_adjust(text):
+    """FIX_MAP 決定論的置換（熟語優先）＋E2 救済を適用する。
+
+    戻り値: (調整後テキスト, 置換数, 置換キー集合)
+    """
+    count = 0
+    used = set()
+    out = text
+
+    # 1. FIX_MAP 置換（長いキーから順に適用=熟語優先の順序制御）
+    for k in sorted(FIX_MAP.keys(), key=len, reverse=True):
+        if k in out:
+            n = out.count(k)
+            out = out.replace(k, FIX_MAP[k])
+            count += n
+            used.add(k)
+
+    # 2・3. E2 救済: 既存インラインコードをプレースホルダで保護してから包囲する
+    #   （既にバッククォートで囲まれた領域への二重包囲＝誤爆を防ぐ）
+    protected = []
+    def _stash(m):
+        protected.append(m.group(0))
+        return f"\x00IC{len(protected) - 1}\x00"
+    out = INLINE_CODE_RE.sub(_stash, out)
+
+    def wrap(m):
+        return '`' + m.group(0) + '`'
+    out = QUANT_RE.sub(wrap, out)
+    out = ENGLISH_RUN_RE.sub(wrap, out)
+
+    for i, span in enumerate(protected):
+        out = out.replace(f"\x00IC{i}\x00", span)
+
+    return out, count, used
+
+
+def _demo():
+    """自己テスト: 既知の違反入力が正しく修復されることを確認する"""
+    cases = [
+        # (説明, 入力, 期待される部分文字列)
+        # 熟語の 1 文字目も FIX_MAP に存在するケース。辞書挿入順（1 文字先行）だと
+        # 熟語キーが匹配不能になるため、長さ降順の順序制御で正しく変換されることを検証する
+        ("熟語優先（1 文字キーより熟語が先に適用される）",
+         "\u5b9a\u4e49\u3068" + "\u77e5\u9053" + "。",
+         "定義と知る。"),
+        ("簡体字 1 文字の置換",
+         "儀式と一個の入力。",
+         "儀式と一個の入力。"),
+        ("量子化ラベルの包囲",
+         "量子化は Q5_K_M と IQ3_S を使う。",
+         "`Q5_K_M`"),
+        ("二重包防止（既存インラインコードは保護される）",
+         "既定は `Q5_K_M` である。",
+         "`Q5_K_M` である。"),
+        ("連続英単語の包囲",
+         "Attention Is All You Need という論文。",
+         "`Attention Is All You Need`"),
+        ("冪等性（2 回適用で結果が変わらない）",
+         "定義を知る。",
+         "定義を知る。"),
+    ]
+    ok = True
+    for name, src, expect in cases:
+        once, n1, _ = exit_adjust(src)
+        twice, _, _ = exit_adjust(once)
+        passed = (expect in once) and (once == twice) and ("``" not in once.replace("```", ""))
+        ok = ok and passed
+        print(f"[{'OK' if passed else 'NG'}] {name}")
+        if not passed:
+            print(f"  入力: {src}")
+            print(f"  出力: {once}")
+    # 既知の簡体字熟語が FIX_MAP に実在することの確認
+    for compound in ("知道", "定义"):
+        assert compound in FIX_MAP, f"FIX_MAP に {compound} が不在"
+    print("冪等性・熟語優先・FIX_MAP 実在性: 全ケース合格" if ok else "不合格あり")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description="出口調整モジュール（汎用公開版）")
+    ap.add_argument("--demo", action="store_true", help="自己テストを実行する")
+    args = ap.parse_args()
+    sys.exit(_demo() if args.demo else ap.print_help())
