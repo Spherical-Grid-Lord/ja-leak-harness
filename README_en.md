@@ -123,6 +123,34 @@ echo "text to inspect" | python3 scripts/check_ja.py -   # inspect (exit code 1 
 echo "text to repair" | python3 scripts/exit_adjust.py   # adjust and print to stdout
 ```
 
+### Calling from Other Languages (Node.js, Shell, etc.)
+
+Both scripts support stdin/stdout pipe mode, so any language can invoke them as
+subprocesses — no Python library changes required.
+
+Node.js / TypeScript example:
+
+```javascript
+import { execFileSync } from "node:child_process";
+
+// Feed raw LLM output via stdin; the adjusted text comes back on stdout
+const cleanText = execFileSync("python3", ["scripts/exit_adjust.py"], {
+  input: rawLlmOutput,
+  encoding: "utf-8",
+});
+```
+
+Shell example (pipe a curl response through the exit adjuster):
+
+```bash
+# Pipe a local LLM API response through the adjuster (replace <PORT> with yours)
+curl -s http://localhost:<PORT>/completion -d '{"prompt":"..."}' \
+  | python3 scripts/exit_adjust.py > clean.txt
+```
+
+Note: per-call startup overhead is ~25 ms (measured). For high-frequency use,
+batch your text into a single call.
+
 ## License
 
 `Apache-2.0` (see `LICENSE`).

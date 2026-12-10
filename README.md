@@ -122,6 +122,34 @@ echo "検査したいテキスト" | python3 scripts/check_ja.py -   # 検査（
 echo "修復したいテキスト" | python3 scripts/exit_adjust.py  # 出口調整して標準出力へ
 ```
 
+### Python 以外の言語から呼び出す例
+
+`check_ja.py` と `exit_adjust.py` は標準入出力（パイプ）に対応しているため、
+どの言語からでもサブプロセスとして呼び出せます（Python ライブラリ側の改修は不要）。
+
+Node.js / TypeScript の例:
+
+```javascript
+import { execFileSync } from "node:child_process";
+
+// AI の生出力を標準入力（input）として流し込み、調整結果を stdout で受け取る
+const cleanText = execFileSync("python3", ["scripts/exit_adjust.py"], {
+  input: rawLlmOutput,
+  encoding: "utf-8",
+});
+```
+
+シェルスクリプト（curl 等のレスポンスをパイプで浄化）の例:
+
+```bash
+# ローカル LLM API の応答を出口調整して保存する（PORT は環境のポートに置き換える）
+curl -s http://localhost:<PORT>/completion -d '{"prompt":"..."}' \
+  | python3 scripts/exit_adjust.py > clean.txt
+```
+
+注: 1 呼び出しあたりの起動オーバーヘッドは実測約 25ms です。高頻度で呼ぶ場合は、
+テキストをまとめて 1 回で流すバッチ運用を推奨します。
+
 ## ライセンス
 
 `Apache-2.0`（`LICENSE` 参照）。

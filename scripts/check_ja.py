@@ -145,6 +145,8 @@ utf bom ssot nfc nfd cwd export health reasoning llm gpu cpu ram rom
 english japanese readme
 # 2026-12-10: 部首検知（E7）の README 説明用に Unicode 標準の一般用語 2 語を追加
 nfkc cjk
+# 2026-12-11: 他言語呼び出し例（Node.js・実測注記）用に一般用語 2 語を追加
+typescript ms
 """.split())
 
 def classify(path):
