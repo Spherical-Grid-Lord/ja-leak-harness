@@ -113,8 +113,8 @@ def _demo():
         if not passed:
             print(f"  入力: {src}")
             print(f"  出力: {once}")
-    # 既知の簡体字熟語が FIX_MAP に実在することの確認
-    for compound in ("知道", "定义"):
+    # 既知の簡体字熟語が FIX_MAP に実在することの確認（コードポイント表記で統一）
+    for compound in ("\u77e5\u9053", "\u5b9a\u4e49"):
         assert compound in FIX_MAP, f"FIX_MAP に {compound} が不在"
     print("冪等性・熟語優先・FIX_MAP 実在性: 全ケース合格" if ok else "不合格あり")
     return 0 if ok else 1
