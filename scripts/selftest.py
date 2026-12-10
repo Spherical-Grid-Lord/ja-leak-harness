@@ -42,8 +42,45 @@ def run_check(path):
     return r.returncode, (int(m.group(1)) if m else 0), r.stdout
 
 
-def main():
+def protection_cases():
+    """退避保護の回帰テスト: フェンス・インラインコード・数式・リンクが壊れないこと、
+    通貨表記（$100 等）が誤退避されないことを検証する"""
+    s1 = "\u5b9a\u4e49"   # 簡体字熟語 1
+    s2 = "\u77e5\u9053"   # 簡体字熟語 2
+    cases = [
+        ("コードフェンス内が書き換えられない",
+         "```text\n" + s1 + "\u3068" + s2 + "\n```",
+         "```text\n" + s1 + "\u3068" + s2 + "\n```"),
+        ("インラインコード内は不変・外側は修復",
+         "`" + s1 + "`\u3068" + s2 + "\u3002",
+         "`" + s1 + "`\u3068\u77e5\u308b\u3002"),
+        ("単一行数式が壊れない",
+         "$\\frac{" + s1 + "}{" + s2 + "}$\u306e\u6570\u5f0f\u3002",
+         "$\\frac{" + s1 + "}{" + s2 + "}$\u306e\u6570\u5f0f\u3002"),
+        ("表示数式が壊れない",
+         "\u6570\u5f0f\uff1a$$" + s1 + "$$\u3092\u793a\u3059\u3002",
+         "\u6570\u5f0f\uff1a$$" + s1 + "$$\u3092\u793a\u3059\u3002"),
+        ("MD リンク内が包囲されない",
+         "[" + "Attention Is All You Need" + "](https://example.com/a)\u3092\u53c2\u7167\u3002",
+         "[" + "Attention Is All You Need" + "](https://example.com/a)\u3092\u53c2\u7167\u3002"),
+        ("通貨表記が誤退避されない",
+         "$100 \u3068 $200 \u304c\u3042\u308b\u3002",
+         "$100 \u3068 $200 \u304c\u3042\u308b\u3002"),
+    ]
     ok = True
+    for name, src, expect in cases:
+        out = adjust_ja(src)
+        passed = (out == expect) and ("\x00" not in out)
+        ok = ok and passed
+        print(f"[{'OK' if passed else 'NG'}] 保護: {name}")
+        if not passed:
+            print(f"  入力: {src!r}")
+            print(f"  出力: {out!r}")
+    return ok
+
+
+def main():
+    ok = protection_cases()
     with tempfile.TemporaryDirectory() as td:
         raw_path = os.path.join(td, "sample_raw.md")
         fixed_path = os.path.join(td, "sample_fixed.md")

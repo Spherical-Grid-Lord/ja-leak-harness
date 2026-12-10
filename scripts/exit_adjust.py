@@ -39,17 +39,40 @@ FIX_MAP = _cj.FIX_MAP
 # E2 救済用のパターン
 QUANT_RE = re.compile(r'\b[QI]Q?\d+_[A-Z0-9_]+\b')         # 量子化ラベル（`Q5_K_M`・`IQ3_S` 様式。IQ 2 字接頭も対応）
 ENGLISH_RUN_RE = re.compile(r'\b(?:[A-Z][a-z]+\s+){2,}[A-Z][a-z]+\b')  # 連続英単語（3 語以上）
-INLINE_CODE_RE = re.compile(r'`[^`]*`')                    # 既存インラインコード（二重包囲防止の保護対象）
+INLINE_CODE_RE = re.compile(r'`[^`]*`')                    # ② インラインコード（二重包囲防止）
+
+# 退避保護パターン（①→④ の順に退避し、逆順 ④→① で復元する）
+FENCE_RE = re.compile(r'```.*?```', re.DOTALL)             # ① コードフェンス（ブロック全体）
+DISPLAY_MATH_RE = re.compile(r'\$\$.+?\$\$', re.DOTALL)    # ③a 表示数式
+INLINE_MATH_RE = re.compile(r'\$(?!\d)(?:[^$\n\\]|\\.)+?\$(?!\d)')  # ③b 単一行数式（通貨表記を除外）
+LINK_RE = re.compile(r'\[[^\]]*\]\([^)]*\)')               # ④ MD リンク
+PROTECT_RES = (FENCE_RE, INLINE_CODE_RE, DISPLAY_MATH_RE, INLINE_MATH_RE, LINK_RE)
 
 
 def exit_adjust(text):
     """FIX_MAP 決定論的置換（熟語優先）＋E2 救済を適用する。
 
+    退避保護: コードフェンス・インラインコード・数式・MD リンクを
+    プレースホルダへ一時退避（①→④ 順）してから置換・包囲を行い、
+    完全に逆順（④→③→②→①）で復元する（ネスト破壊の防止）。
+
     戻り値: (調整後テキスト, 置換数, 置換キー集合)
     """
     count = 0
     used = set()
+
+    # 0. 保護対象の退避（①フェンス→②インラインコード→③数式→④リンクの順）
+    protected = []       # 退避内容の平らな保管庫（索引＝プレースホルダ番号）
+    spans_by_rx = []     # パターンごとのプレースホルダ番号（逆順復元用）
     out = text
+    for rx in PROTECT_RES:
+        idxs = []
+        def _stash(m, idxs=idxs):
+            idxs.append(len(protected))
+            protected.append(m.group(0))
+            return f"\x00P{len(protected) - 1}\x00"
+        out = rx.sub(_stash, out)
+        spans_by_rx.append(idxs)
 
     # 1. FIX_MAP 置換（長いキーから順に適用=熟語優先の順序制御）
     for k in sorted(FIX_MAP.keys(), key=len, reverse=True):
@@ -59,21 +82,16 @@ def exit_adjust(text):
             count += n
             used.add(k)
 
-    # 2・3. E2 救済: 既存インラインコードをプレースホルダで保護してから包囲する
-    #   （既にバッククォートで囲まれた領域への二重包囲＝誤爆を防ぐ）
-    protected = []
-    def _stash(m):
-        protected.append(m.group(0))
-        return f"\x00IC{len(protected) - 1}\x00"
-    out = INLINE_CODE_RE.sub(_stash, out)
-
+    # 2. E2 救済: 量子化ラベルと連続英単語をバッククォートで包囲
     def wrap(m):
         return '`' + m.group(0) + '`'
     out = QUANT_RE.sub(wrap, out)
     out = ENGLISH_RUN_RE.sub(wrap, out)
 
-    for i, span in enumerate(protected):
-        out = out.replace(f"\x00IC{i}\x00", span)
+    # 3. 退避と完全に逆の順序（④→③→②→①）で復元
+    for idxs in reversed(spans_by_rx):
+        for i in idxs:
+            out = out.replace(f"\x00P{i}\x00", protected[i])
 
     return out, count, used
 
