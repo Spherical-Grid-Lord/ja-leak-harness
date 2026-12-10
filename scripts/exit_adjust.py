@@ -17,6 +17,9 @@ LLM の出力に決定論的な後処理を適用し、言語ルール違反を�
 
 使い方:
   python3 scripts/exit_adjust.py --demo   # 自己テスト（標準出力に結果）
+  python3 scripts/exit_adjust.py <ファイル>...  # 指定ファイルの調整結果を標準出力へ
+  python3 scripts/exit_adjust.py -        # 標準入力（パイプ）を読み調整して標準出力へ
+  echo テキスト | python3 scripts/exit_adjust.py  # ファイル引数省略＋パイプ入力でも同上
   その他モジュールから: from exit_adjust import exit_adjust
 
 注意: E3 にはインラインコード豁免がないため、バッククォート包囲では
@@ -162,5 +165,18 @@ def _demo():
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="出口調整モジュール（汎用公開版）")
     ap.add_argument("--demo", action="store_true", help="自己テストを実行する")
+    ap.add_argument("files", nargs="*", help="対象ファイル（'-' または省略＋パイプ入力で標準入力モード）")
     args = ap.parse_args()
-    sys.exit(_demo() if args.demo else ap.print_help())
+    if args.demo:
+        sys.exit(_demo())
+    # パイプモード: '-' 指定、または引数省略＋標準入力がパイプのときに発動
+    if '-' in args.files or (not args.files and not sys.stdin.isatty()):
+        sys.stdout.write(adjust_ja(sys.stdin.read()))
+        sys.exit(0)
+    if not args.files:
+        ap.print_help()   # 引数なし＋ターミナル従来動作（ヘルプ表示）を維持
+        sys.exit(0)
+    for path in args.files:
+        with open(path, encoding='utf-8') as f:
+            sys.stdout.write(adjust_ja(f.read()))
+    sys.exit(0)

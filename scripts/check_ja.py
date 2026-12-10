@@ -5,6 +5,8 @@
 #   python3 scripts/check_ja.py <ファイル>...
 #   python3 scripts/check_ja.py --allow-file 追加語彙.txt <ファイル>...
 #   python3 scripts/check_ja.py --fastcheck <ファイル>...  # 診断: 許可範囲外文字をバイトオフセット＋U+XXXX＋16 進で出力
+#   python3 scripts/check_ja.py -                 # 標準入力（パイプ）を doc として検査
+#   echo テキスト | python3 scripts/check_ja.py  # ファイル引数省略＋パイプ入力でも同上
 #
 # 検知モード（拡張子で自動判定）:
 #   doc    (.md .txt)       : コードフェンス外の全行。インラインコード・URL は除外して判定
@@ -20,6 +22,9 @@
 #       （2026-12-05 追加。E3〜E5 で簡体字・ハングル・中国語機能語を構造的に検出）
 #   E6: エンコーディング異常（不正な UTF-8 配列・BOM・制御文字）= 違反
 #       （2026-12-06 追加。生バイト検証コア ja_core.py 由来。従来は errors="replace" で黙って通過していた穴を塞ぐ）
+#   E7: CJK 部首補助（U+2E80..U+2EFF）・康熙部首（U+2F00..U+2FDF）を含む行 = 違反
+#       （2026-12-10 追加。見た目は漢字だが別コードポイントで、トークナイザ異常や
+#         簡体字誘発の原因になる。修復は ja_core.sanitize_radicals のオプトイン関数が担当）
 #   スラッシュ含みトークン（パス様）は除外
 #
 # 生バイト検証コア: scripts/ja_core.py（共通コア・生バイト直読＝SSOT・厳格デコード・NFC 正規化・許可範囲照合）
@@ -70,6 +75,9 @@ SIMPLIFIED_RE = re.compile(r'[节关认证键确发现对响迁误该请说读�
 HANGUL_RE = re.compile('[' + chr(0x1100) + '-' + chr(0x11FF) + chr(0x3130) + '-' + chr(0x318F) + chr(0xA960) + '-' + chr(0xA97F) + chr(0xAC00) + '-' + chr(0xD7A3) + chr(0xD7B0) + '-' + chr(0xD7FF) + ']')
 # 中国語の機能語・語尾・代名詞（日本語散文に現れないもの・E5 判定用）
 CHINESE_RE = re.compile(r'[吗呢吧啊哦嗯啦呗哟啥咋咱]')
+# E7: 部首領域（CJK 部首補助 U+2E80..U+2EFF＋康熙部首 U+2F00..U+2FDF・2026-12-10 追加）
+#   chr() 構築で本ファイル内リテラルを回避する（自検知防止）
+RADICAL_RE = re.compile('[' + chr(0x2E80) + '-' + chr(0x2FDF) + ']')
 # 簡体字→日本語新字体の決定論的マップ（E3 自動修正用・一対一が明確なもののみ・2026-12-05 追加）
 # 注意: 一対一の日本語新字体が存在しない簡体字は対象外（人手・E3 で検知のみ）
 FIX_MAP = {
@@ -135,6 +143,8 @@ build kv kb gram ram oom compressor thinking rss ttft tok
 utf bom ssot nfc nfd cwd export health reasoning llm gpu cpu ram rom
 # 2026-12-10: 公開版 README の言語切替リンク用に一般語 3 語を追加
 english japanese readme
+# 2026-12-10: 部首検知（E7）の README 説明用に Unicode 標準の一般用語 2 語を追加
+nfkc cjk
 """.split())
 
 def classify(path):
@@ -178,47 +188,58 @@ def check_script_line(body):
         return [('E1', lat)]
     return []
 
+def check_doc_text(text):
+    """doc テキストを行走査し ((行番号, コード, 標本), ...) を返す。
+    コード = E1/E2（check_doc_line 経由）・E3〜E5・E7。
+    ファイル検査（check_file）と標準入力パイプ検査（check_stdin）の共通正本"""
+    probs = []
+    fence = False
+    fm = False   # YAML frontmatter（1行目---〜閉---）は機械メタデータ=対象外
+    for i, raw in enumerate(text.splitlines(), 1):
+        line = raw.rstrip('\n')
+        stripped = line.strip()
+        if fm:
+            if stripped == '---':
+                fm = False
+            continue
+        if i == 1 and stripped == '---':
+            fm = True
+            continue
+        if stripped.startswith('```'):
+            fence = not fence
+            continue
+        if fence:
+            continue
+        for code, words in check_doc_line(line):
+            probs.append((i, code, words))
+        clean = INLINE_CODE_RE.sub(' ', line)
+        simp = SIMPLIFIED_RE.findall(clean)
+        if simp:
+            probs.append((i, 'E3', simp))
+        hang = HANGUL_RE.findall(clean)
+        if hang:
+            probs.append((i, 'E4', hang))
+        ch = CHINESE_RE.findall(clean)
+        if ch:
+            probs.append((i, 'E5', ch))
+        rad = RADICAL_RE.findall(clean)
+        if rad:
+            probs.append((i, 'E7', rad))
+    return probs
+
 def check_file(path, allow):
     """1ファイルを走査。違反件数を返す"""
     mode = classify(path)
     if mode == 'other':
         print(f"[check_ja] {path}: 対象外（{mode}）")
         return 0
-    probs = []
-    fence = False
-    fm = False   # YAML frontmatter（doc: 1行目---〜閉---）は機械メタデータ=対象外
     text, enc_issues = ja_core.read_source(path)  # 生バイト直読＋厳格デコード＋NFC 正規化（E6 報告含む）
-    for kind, detail in enc_issues:
-        probs.append((0, 'E6', [f'{kind}: {detail}']))
-    for i, raw in enumerate(text.splitlines(), 1):
-        line = raw.rstrip('\n')
-        stripped = line.strip()
-        if mode == 'doc':
-            if fm:
-                if stripped == '---':
-                    fm = False
-                continue
-            if i == 1 and stripped == '---':
-                fm = True
-                continue
-            if stripped.startswith('```'):
-                fence = not fence
-                continue
-            if fence:
-                continue
-            for code, words in check_doc_line(line):
-                probs.append((i, code, words))
-            clean = INLINE_CODE_RE.sub(' ', line)
-            simp = SIMPLIFIED_RE.findall(clean)
-            if simp:
-                probs.append((i, 'E3', simp))
-            hang = HANGUL_RE.findall(clean)
-            if hang:
-                probs.append((i, 'E4', hang))
-            ch = CHINESE_RE.findall(clean)
-            if ch:
-                probs.append((i, 'E5', ch))
-        else:  # script
+    probs = [(0, 'E6', [f'{kind}: {detail}']) for kind, detail in enc_issues]
+    if mode == 'doc':
+        probs += check_doc_text(text)
+    else:  # script
+        for i, raw in enumerate(text.splitlines(), 1):
+            stripped = raw.strip()
             if not stripped.startswith('#') or stripped.startswith('#!'):
                 continue
             for code, words in check_script_line(stripped.lstrip('#').strip()):
@@ -233,8 +254,11 @@ def check_file(path, allow):
             ch = CHINESE_RE.findall(body)
             if ch:
                 probs.append((i, 'E5', ch))
+            rad = RADICAL_RE.findall(body)
+            if rad:
+                probs.append((i, 'E7', rad))
     for i, code, words in probs:
-        if code in ('E3', 'E4', 'E5'):
+        if code in ('E3', 'E4', 'E5', 'E7'):
             words = ja_core.describe(words)  # U+XXXX と UTF-8 16 進を付記（生バイト検証のピンポイント特定）
         sample = ' '.join(words[:8]) + (' …' if len(words) > 8 else '')
         print(f"[check_ja] {path}:{i}: {code}: {sample}")
@@ -270,6 +294,22 @@ def fix_file(path):
         print(f"[check_ja] {path}: 自動修正 {n} 件（バックアップ={bak}）")
     return n
 
+def check_stdin():
+    """標準入力パイプモード: 入力を doc テキストとして検査し、標準出力へ報告する。
+    違反件数を返す（RESULT 行は呼び出し側が出力する。終了コードはファイルモードと同じ）"""
+    text = sys.stdin.read()
+    probs = check_doc_text(text)
+    for i, code, words in probs:
+        if code in ('E3', 'E4', 'E5', 'E7'):
+            words = ja_core.describe(words)
+        sample = ' '.join(words[:8]) + (' …' if len(words) > 8 else '')
+        print(f"[check_ja] <stdin>:{i}: {code}: {sample}")
+    if probs:
+        print(f"[check_ja] <stdin>: 違反 {len(probs)} 件")
+    else:
+        print("[check_ja] <stdin>: クリーン")
+    return len(probs)
+
 def main():
     args = sys.argv[1:]
     allow = set(ALLOW)
@@ -288,9 +328,22 @@ def main():
         except OSError as e:
             print(f"[check_ja] --allow-file 読込失敗: {e}", file=sys.stderr)
             return 1
+    stdin_total = 0
     if not args:
-        print("用法: check_ja.py [--allow-file 語彙.txt] [--fastcheck] <ファイル>...", file=sys.stderr)
+        # パイプモード: ファイル引数省略＋標準入力がパイプなら stdin を doc として検査
+        if not sys.stdin.isatty():
+            stdin_total = check_stdin()
+            print(f"RESULT: {'FAIL（違反 ' + str(stdin_total) + ' 件）' if stdin_total else 'OK（クリーン）'}")
+            return 1 if stdin_total else 0
+        print("用法: check_ja.py [--allow-file 語彙.txt] [--fastcheck] <ファイル>... / -（標準入力）", file=sys.stderr)
         return 1
+    # パイプモード: '-' が指定されれば stdin、残りはファイルとして従来どおり検査
+    if '-' in args:
+        args = [a for a in args if a != '-']
+        stdin_total = check_stdin()
+    if not args:
+        print(f"RESULT: {'FAIL（違反 ' + str(stdin_total) + ' 件）' if stdin_total else 'OK（クリーン）'}")
+        return 1 if stdin_total else 0
     if do_fastcheck:
         # 最速チェック（診断専用）: 許可範囲外の文字をバイトオフセット＋U+XXXX＋16 進で出力
         rc = 0
@@ -311,7 +364,7 @@ def main():
                 print(f"[check_ja] {path}: 許可範囲内（異常なし）")
         print("RESULT: OK（fastcheck 診断完了・違反判定は通常モードの責務）")
         return rc
-    total = 0
+    total = stdin_total
     for path in args:
         try:
             if do_fix:

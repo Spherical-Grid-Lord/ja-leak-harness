@@ -22,6 +22,9 @@
 #       生バイト検証コア ja_core.py 由来（SSOT・厳格デコード・NFC 正規化）。
 #       限界開示: 生バイト検証は「不正コードポイントの混入」のみ検出。
 #       「有効だが誤った文字」への置換は検出不可＝人手吟味（ja_core.py ヘッダ参照）
+#   G5: CJK 部首補助（U+2E80..U+2EFF）・康熙部首（U+2F00..U+2FDF）= BLOCK（2026-12-10 追加）
+#       見た目は漢字だが別コードポイントで、トークナイザ異常や簡体字誘発の原因になる。
+#       修復は ja_core.sanitize_radicals（オプトイン・範囲限定 NFKC）が担当
 #
 # 遮断の強制（自動書き換えではなく「書き込み禁止」のみ）:
 #   BLOCK 時、対象ファイルに書き込み禁止フラグ（uchg・内容不変）を付与し、
@@ -63,7 +66,7 @@ LOG_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 _USE_CHFLAGS = hasattr(os, 'chflags') and hasattr(stat, 'UF_IMMUTABLE')
 
 def scan_text(text):
-    """1 テキストを走査し ((行番号, コード, 標本), ...) を返す。コード = G1a/G1b/G1c/G2/G3w/G3b"""
+    """1 テキストを走査し ((行番号, コード, 標本), ...) を返す。コード = G1a/G1b/G1c/G2/G3w/G3b/G5"""
     probs = []
     fence = False
     fm = False
@@ -93,6 +96,10 @@ def scan_text(text):
         ch = check_ja.CHINESE_RE.findall(clean)
         if ch:
             probs.append((i, 'G1c中国語機能語', ja_core.describe(ch)))
+        # G5: 部首領域（check_ja の E7 と同一定義を再利用・単一正本）
+        rad = check_ja.RADICAL_RE.findall(clean)
+        if rad:
+            probs.append((i, 'G5部首', ja_core.describe(rad)))
         # G2: 非日本語の文字種
         fo = FOREIGN_RE.findall(clean)
         if fo:
@@ -198,7 +205,7 @@ def main():
         for i, code, words in probs:
             sample = ' '.join(words[:6]) + (' …' if len(words) > 6 else '')
             print(f"[gate_ja] {path}:{i}: {code}: {sample}")
-        has_block = any(code.startswith('G3b') or code.startswith('G1') or code.startswith('G2') or code.startswith('G4') for _, code, _ in probs)
+        has_block = any(code.startswith('G3b') or code.startswith('G1') or code.startswith('G2') or code.startswith('G4') or code.startswith('G5') for _, code, _ in probs)
         verdict = 'BLOCK' if has_block else 'WARN'
         log_event(path, verdict, probs)
         if has_block:

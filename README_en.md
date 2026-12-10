@@ -26,10 +26,10 @@ When a violation is found, do not rewrite automatically; stop and wait for human
 
 ## Components
 
-- `scripts/ja_core.py` — Raw-byte validation core. Strict UTF-8 decoding → NFC normalization → code-point allowlist check (fastest path)
-- `scripts/check_ja.py` — Automatic detector for language-rule violations (E1–E6) plus the deterministic replacement dictionary `FIX_MAP` (Simplified Chinese → Japanese shinjitai)
+- `scripts/ja_core.py` — Raw-byte validation core. Strict UTF-8 decoding → NFC normalization → code-point allowlist check (fastest path). Also provides the opt-in radical sanitizer `sanitize_radicals` (range-limited NFKC)
+- `scripts/check_ja.py` — Automatic detector for language-rule violations (E1–E7) plus the deterministic replacement dictionary `FIX_MAP` (Simplified Chinese → Japanese shinjitai). Supports stdin pipe mode
 - `scripts/gate_ja.py` — Detection gate. On a violation it makes the file unwritable and waits for human approval (no automatic rewriting)
-- `scripts/exit_adjust.py` — Exit-adjustment module. Compound-first dictionary replacement plus automatic coding of bare Latin identifiers (backtick wrapping, with protection of existing inline code)
+- `scripts/exit_adjust.py` — Exit-adjustment module. Compound-first dictionary replacement plus automatic coding of bare Latin identifiers (backtick wrapping, with protection of existing inline code). Supports stdin pipe mode
 - `scripts/selftest.py` — End-to-end self-test (detect → fix → re-detect, plus idempotence check; deterministic, no LLM required)
 - `templates/AGENTS_TEMPLATE.md` — Operating-rules template (language rules, report format, four required items when asking questions, information classification and timestamps, port-safety procedure)
 - `README.md` — Japanese version (cross-linked with this file at the top)
@@ -54,6 +54,18 @@ from scripts.exit_adjust import exit_adjust
 text, count, used_keys = exit_adjust(llm_output)
 ```
 
+To repair radical contamination (characters in U+2E80..U+2FDF that look like
+Han characters but have different code points), use the opt-in function
+`sanitize_radicals` from `ja_core` (range-limited NFKC, deterministic, leaves
+all other characters untouched; a few characters are mapped to Japanese
+shinjitai first to avoid producing Simplified Chinese forms):
+
+```python
+from scripts.ja_core import sanitize_radicals
+
+clean = sanitize_radicals(raw_text)   # radicals only; fullwidth alphanumerics etc. unchanged
+```
+
 ## Detection Categories
 
 - E1: Lines of English prose (lines containing no Japanese characters)
@@ -62,6 +74,7 @@ text, count, used_keys = exit_adjust(llm_output)
 - E4: Hangul
 - E5: Chinese function words and sentence endings
 - E6: Encoding anomalies (invalid UTF-8 byte sequences, byte-order marks, control characters)
+- E7: CJK Radicals Supplement (U+2E80..U+2EFF) and Kangxi Radicals (U+2F00..U+2FDF) — look like Han characters but have different code points
 
 ## Measured Results (Reference)
 
@@ -104,6 +117,10 @@ python3 scripts/check_ja.py <target-file>       # inspection
 python3 scripts/gate_ja.py <target-file>        # gate (makes file unwritable on violation)
 python3 scripts/exit_adjust.py --demo           # self-test of exit adjustment
 python3 scripts/selftest.py                     # end-to-end self-test (detect -> fix -> re-detect)
+
+# stdin/stdout pipe mode: use it directly from the shell without creating files
+echo "text to inspect" | python3 scripts/check_ja.py -   # inspect (exit code 1 on violation)
+echo "text to repair" | python3 scripts/exit_adjust.py   # adjust and print to stdout
 ```
 
 ## License

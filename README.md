@@ -26,10 +26,10 @@
 
 ## 構成
 
-- `scripts/ja_core.py` — 生バイト検証コア。厳格な UTF-8 デコード→NFC 正規化→コードポイント許可範囲照合（最速チェック）
-- `scripts/check_ja.py` — 言語ルール違反の自動検知器（E1〜E6）と決定論的置換辞書 `FIX_MAP`（簡体字→日本語新字体）
+- `scripts/ja_core.py` — 生バイト検証コア。厳格な UTF-8 デコード→NFC 正規化→コードポイント許可範囲照合（最速チェック）。部首限定サニタイズ関数 `sanitize_radicals` も提供（オプトイン・範囲限定 NFKC）
+- `scripts/check_ja.py` — 言語ルール違反の自動検知器（E1〜E7）と決定論的置換辞書 `FIX_MAP`（簡体字→日本語新字体）。標準入力パイプにも対応
 - `scripts/gate_ja.py` — 検知ゲート。違反時に書き込み禁止付与で人手確認（承認）待ちにする（自動書き換えなし）
-- `scripts/exit_adjust.py` — 出口調整モジュール。辞書の熟語優先置換と、裸の英字識別子の自動コード化（バッククォート包囲・既存インラインコード保護付き）
+- `scripts/exit_adjust.py` — 出口調整モジュール。辞書の熟語優先置換と、裸の英字識別子の自動コード化（バッククォート包囲・既存インラインコード保護付き）。標準入力パイプにも対応
 - `scripts/selftest.py` — エンドツーエンド自己テスト（検知→修復→再検知・冪等性検証。決定論的で LLM 不要）
 - `templates/AGENTS_TEMPLATE.md` — 運用ルールテンプレート（言語ルール・報告形式・質問時の 4 項目・情報区別と打刻・ポート安全手順）
 - `README_en.md` — 英語版（本ファイルと冒頭で相互リンク）
@@ -54,6 +54,16 @@ from scripts.exit_adjust import exit_adjust
 text, count, used_keys = exit_adjust(llm_output)
 ```
 
+部首（見た目は漢字だが別コードポイントの U+2E80..U+2FDF）の混入を修復するには、
+`ja_core` のオプトイン関数 `sanitize_radicals` を使う（範囲限定 NFKC・決定論的・
+範囲外文字は不変。一部文字は簡体字化を防ぐため日本の新字体へ優先変換）:
+
+```python
+from scripts.ja_core import sanitize_radicals
+
+clean = sanitize_radicals(raw_text)   # 部首のみ変換。全角英数・丸数字等は不変
+```
+
 ## 検知の種類
 
 - E1: 英語散文の行（日本語の文字を含まない行）
@@ -62,6 +72,7 @@ text, count, used_keys = exit_adjust(llm_output)
 - E4: ハングル
 - E5: 中国語の機能語・語尾
 - E6: エンコーディング異常（不正な UTF-8 配列・バイトオーダーマーク・制御文字）
+- E7: CJK 部首補助（U+2E80..U+2EFF）・康熙部首（U+2F00..U+2FDF）— 見た目は漢字だが別コードポイントの混入
 
 ## 実測結果（参考）
 
@@ -105,6 +116,10 @@ python3 scripts/check_ja.py <対象ファイル>       # 検査
 python3 scripts/gate_ja.py <対象ファイル>        # ゲート（違反で書き込み禁止）
 python3 scripts/exit_adjust.py --demo           # 出口調整の自己テスト
 python3 scripts/selftest.py                     # エンドツーエンド自己テスト（検知→修復→再検知）
+
+# 標準入出力（パイプ）: ファイルを作らずシェルから直接使えます
+echo "検査したいテキスト" | python3 scripts/check_ja.py -   # 検査（違反で終了コード 1）
+echo "修復したいテキスト" | python3 scripts/exit_adjust.py  # 出口調整して標準出力へ
 ```
 
 ## ライセンス

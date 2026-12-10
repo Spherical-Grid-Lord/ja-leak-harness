@@ -79,6 +79,51 @@ def permitted(cp):
     return any(lo <= cp <= hi for lo, hi in PERMITTED_RANGES)
 
 
+# 部首領域（2026-12-10 追加）: CJK 部首補助 U+2E80..U+2EFF＋康熙部首 U+2F00..U+2FDF。
+#   見た目は漢字だが別コードポイントで、トークナイザ異常や簡体字誘発の原因になる。
+#   全件スキャン実測（352 コードポイント）: 216 字は NFKC で統合漢字に変換可能
+#   （変換先は全件 U+4E00..U+9FFF・例外ゼロ）、113 字はマッピングなし（不変のまま）、
+#   23 件は未割当。
+RADICAL_LO, RADICAL_HI = 0x2E80, 0x2FDF
+
+# 日本語新字体への優先変換（簡体字化バグ防止）。
+#   NFKC の素のままだと U+2EF3→簡体字 U+9F9F・U+2F09→簡体字 U+513F になるため、
+#   日本の新字体（U+4E80・U+5150）を優先する。
+RADICAL_JP_MAP = {
+    0x2EF3: '\u4e80',   # → 亀（U+4E80）
+    0x2F09: '\u5150',   # → 児（U+5150）
+}
+
+
+def sanitize_radicals(text):
+    """部首領域限定のオプトイン正規化（決定論的・依存ゼロ・明示呼び出しのみで発動）。
+
+    挙動:
+      - U+2E80..U+2FDF の範囲外文字は一切変更しない（全角英数・丸数字等を壊さない）
+      - 範囲内の文字は RADICAL_JP_MAP 優先 → なければピンポイント NFKC で変換
+      - マッピングのない文字（部首補助の不変 113 字等）は原文のまま
+      - 変換後は必ず permitted() で許可範囲内を再検証し、範囲外なら原文のまま
+        （変換が状況を悪化させることを構造的に防止する）
+    """
+    out = []
+    for ch in text:
+        cp = ord(ch)
+        if not (RADICAL_LO <= cp <= RADICAL_HI):
+            out.append(ch)
+            continue
+        rep = RADICAL_JP_MAP.get(cp)
+        if rep is None:
+            rep = unicodedata.normalize('NFKC', ch)
+            if rep == ch:
+                out.append(ch)   # マッピングなし: 原文のまま
+                continue
+        if all(permitted(ord(c)) for c in rep):
+            out.append(rep)
+        else:
+            out.append(ch)       # 再検証不合格: 原文のまま（悪化防止）
+    return ''.join(out)
+
+
 def read_source(path, nfc=True):
     """生バイト直読→厳格 UTF-8 デコード→NFC 正規化（nfc=False で正規化を省略）。
 

@@ -9,6 +9,7 @@
   2. 検知器（check_ja）が違反を報告することを確認する
   3. 出口調整（adjust_ja）を適用して書き直す
   4. 検知器の再検査で違反ゼロ＋冪等性（2 回適用で変化なし）を確認する
+  5. 部首検知（E7）・sanitize_radicals（簡体字化防止含む）・標準入出力パイプの回帰を確認する
 """
 import os
 import re
@@ -19,6 +20,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import ja_core  # サニタイズ関数 sanitize_radicals の回帰テスト用  # noqa: E402
 from exit_adjust import adjust_ja  # noqa: E402
 
 # 違反サンプル（簡体字はコードポイント表記で構築。実ファイルに混入させない）
@@ -79,9 +81,95 @@ def protection_cases():
     return ok
 
 
+def radical_cases(td):
+    """部首検知（E7）と sanitize_radicals の回帰テスト。
+    部首文字はコードポイント構築で扱い、実ファイルへのリテラル混入を防ぐ"""
+    ok = True
+    # 1. E7 検知: 部首を含む一時ファイルを検知器が弾くこと
+    rad_path = os.path.join(td, "radical.md")
+    with open(rad_path, "w", encoding="utf-8") as f:
+        f.write("これはテストです。\n" + chr(0x2F3F) + "と" + chr(0x2E81) + "の文字。\n")
+    rc, n, out = run_check(rad_path)
+    passed = rc != 0 and "E7" in out
+    ok = ok and passed
+    print(f"[{'OK' if passed else 'NG'}] 部首検知: E7 を報告（終了コード {rc}）")
+    if not passed:
+        print(out)
+
+    # 2. sanitize_radicals: 変換と簡体字化防止・非部首保護
+    cases = [
+        ("康熙部首→統合漢字（U+2F3F→手 U+624B）", chr(0x2F3F), chr(0x624B)),
+        ("U+2EF3→亀 U+4E80（簡体字 U+9F9F にしない）", chr(0x2EF3), chr(0x4E80)),
+        ("U+2F09→児 U+5150（簡体字 U+513F にしない）", chr(0x2F09), chr(0x5150)),
+    ]
+    for name, src, expect in cases:
+        out = ja_core.sanitize_radicals(src)
+        passed = out == expect
+        ok = ok and passed
+        print(f"[{'OK' if passed else 'NG'}] sanitize: {name}")
+    # 3. 範囲外の保護: 全角英数・丸数字は不変
+    guard = "ＡＢ①②" + chr(0x3042)
+    passed = ja_core.sanitize_radicals(guard) == guard
+    ok = ok and passed
+    print(f"[{'OK' if passed else 'NG'}] sanitize: 全角英数・丸数字・ひらがなは不変")
+    # 4. マッピングなし部首（部首補助の不変字）は原文のまま
+    passed = ja_core.sanitize_radicals(chr(0x2E80)) == chr(0x2E80)
+    ok = ok and passed
+    print(f"[{'OK' if passed else 'NG'}] sanitize: マッピングなし部首は原文のまま")
+    # 5. 冪等性＋変換結果がすべて許可範囲内
+    mixed = "\u6587\u672c" + chr(0x2F3F) + chr(0x2EF3) + chr(0x2F09) + "Ａ①"
+    once = ja_core.sanitize_radicals(mixed)
+    twice = ja_core.sanitize_radicals(once)
+    passed = (once == twice) and all(ja_core.permitted(ord(c)) for c in once)
+    ok = ok and passed
+    print(f"[{'OK' if passed else 'NG'}] sanitize: 冪等性＋変換先は許可範囲内")
+    return ok
+
+
+def pipe_cases():
+    """標準入出力（パイプ）モードの回帰テスト: check_ja と exit_adjust 両方"""
+    ok = True
+    bad = "これは" + "\u5b9a\u4e49" + "です。\n"   # 簡体字熟語 1 種を含む行
+    good = "これは" + "\u5b9a\u7fa9" + "です。\n"  # 日本語新字体
+    # 1. check_ja '-': 違反入力で終了コード 1・E3 報告
+    r = subprocess.run(
+        [sys.executable, os.path.join(HERE, "check_ja.py"), "-"],
+        input=bad, capture_output=True, text=True,
+    )
+    passed = r.returncode == 1 and "E3" in r.stdout and "<stdin>" in r.stdout
+    ok = ok and passed
+    print(f"[{'OK' if passed else 'NG'}] パイプ: check_ja - が違反を検出（終了コード {r.returncode}）")
+    # 2. check_ja 引数省略＋パイプ: 同上
+    r = subprocess.run(
+        [sys.executable, os.path.join(HERE, "check_ja.py")],
+        input=good, capture_output=True, text=True,
+    )
+    passed = r.returncode == 0 and "クリーン" in r.stdout
+    ok = ok and passed
+    print(f"[{'OK' if passed else 'NG'}] パイプ: check_ja 省略形がクリーン入力を通す（終了コード {r.returncode}）")
+    # 3. exit_adjust '-': 簡体字が新字体に修復される
+    r = subprocess.run(
+        [sys.executable, os.path.join(HERE, "exit_adjust.py"), "-"],
+        input=bad, capture_output=True, text=True,
+    )
+    passed = r.returncode == 0 and r.stdout == good
+    ok = ok and passed
+    print(f"[{'OK' if passed else 'NG'}] パイプ: exit_adjust - が FIX_MAP を適用")
+    # 4. exit_adjust 引数省略＋パイプ: 同上
+    r = subprocess.run(
+        [sys.executable, os.path.join(HERE, "exit_adjust.py")],
+        input=bad, capture_output=True, text=True,
+    )
+    passed = r.returncode == 0 and r.stdout == good
+    ok = ok and passed
+    print(f"[{'OK' if passed else 'NG'}] パイプ: exit_adjust 省略形が同じ結果")
+    return ok
+
+
 def main():
     ok = protection_cases()
     with tempfile.TemporaryDirectory() as td:
+        ok = radical_cases(td) and ok
         raw_path = os.path.join(td, "sample_raw.md")
         fixed_path = os.path.join(td, "sample_fixed.md")
 
@@ -108,6 +196,7 @@ def main():
         print(f"[{'OK' if fixed != SAMPLE else 'NG'}] 実変化: 調整前後でテキストが異なる")
         ok = ok and twice == fixed and fixed != SAMPLE
 
+    ok = pipe_cases() and ok
     print("エンドツーエンド自己テスト: 全ケース合格" if ok else "不合格あり")
     return 0 if ok else 1
 
