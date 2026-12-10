@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ['3.10', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: エンドツーエンド自己テスト（検知→修復→再検知・保護回帰）
+        run: python3 scripts/selftest.py
+
+      - name: ゲートのロック／解除動作確認（非 macOS は読み取り専用権限フォールバック）
+        run: |
+          python3 - <<'PY'
+          import os, subprocess, sys, tempfile
+          sys.path.insert(0, 'scripts')
+          import gate_ja
+          assert not gate_ja._USE_CHFLAGS, '非 macOS ではフォールバック経路のはず'
+          # CLI エンドツーエンド: 違反ファイル→BLOCK（終了コード 2）→読み取り専用→解除→復帰
+          d = tempfile.mkdtemp()
+          bad = os.path.join(d, 'bad.md')
+          with open(bad, 'w', encoding='utf-8') as f:
+              f.write('本文 ' + '\u5b9a\u4e49' + '。\n')
+          r = subprocess.run([sys.executable, 'scripts/gate_ja.py', bad],
+                             capture_output=True, text=True)
+          assert r.returncode == 2, f'BLOCK 期待・実際 {r.returncode}: {r.stdout}'
+          mode = oct(os.stat(bad).st_mode & 0o777)
+          assert mode == '0o444', f'0o444 期待・実際 {mode}'
+          r2 = subprocess.run([sys.executable, 'scripts/gate_ja.py', '--unlock', bad],
+                              capture_output=True, text=True)
+          assert r2.returncode == 0, f'解除失敗: {r2.stdout}'
+          mode2 = oct(os.stat(bad).st_mode & 0o777)
+          assert mode2 == '0o644', f'0o644 期待・実際 {mode2}'
+          print('ゲート ロック／解除: OK')
+          PY
+
+      - name: 言語検査（日本語ドキュメントのみ・英語版 README は対象外）
+        run: python3 scripts/check_ja.py README.md templates/AGENTS_TEMPLATE.md
