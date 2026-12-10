@@ -163,6 +163,22 @@ def pipe_cases():
     passed = r.returncode == 0 and r.stdout == good
     ok = ok and passed
     print(f"[{'OK' if passed else 'NG'}] パイプ: exit_adjust 省略形が同じ結果")
+    # 5. 2026-12-11 新 2 熟語: check_ja が E3 検知・exit_adjust が日本語へ変換（熟語優先の回帰）
+    bad2 = "\u98ce\u9669" + "と" + "\u7528\u6237" + "の文\n"
+    r = subprocess.run(
+        [sys.executable, os.path.join(HERE, "check_ja.py"), "-"],
+        input=bad2, capture_output=True, text=True,
+    )
+    passed = r.returncode == 1 and "E3" in r.stdout
+    ok = ok and passed
+    print(f"[{'OK' if passed else 'NG'}] パイプ: 新 2 熟語（U+98CE U+9669・U+7528 U+6237）を E3 検出（終了コード {r.returncode}）")
+    r = subprocess.run(
+        [sys.executable, os.path.join(HERE, "exit_adjust.py"), "-"],
+        input=bad2, capture_output=True, text=True,
+    )
+    passed = r.returncode == 0 and r.stdout == "リスク" + "と" + "ユーザー" + "の文\n"
+    ok = ok and passed
+    print(f"[{'OK' if passed else 'NG'}] パイプ: exit_adjust - が新 2 熟語を日本語へ変換（長さ順・単字 U+98CE U+6237 より先）")
     return ok
 
 
