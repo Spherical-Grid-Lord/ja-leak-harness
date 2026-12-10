@@ -12,6 +12,18 @@ There is still room for improvement, but it achieved a measured 93% reduction, s
 - **No repair loop (no regeneration)**: Regeneration distorts and compresses output content, so it is deliberately not used. Repair consists only of character-by-character and span-by-span replacement, which is deterministic: the same input always produces the same output
 - **Machine detection + human gate**: The detector automatically counts violations; the gate stops writing when a violation is found and waits for human review. No automatic rewriting is performed
 
+## Example Preventive-Defense Prompt (System Role)
+
+A general-purpose example so you can try the first layer immediately (see `templates/AGENTS_TEMPLATE.md` for the full operating rules):
+
+```text
+You are an assistant operating under a "Japanese-only output" rule.
+Use natural Japanese only for all reasoning, comments, and output; never mix in Simplified or Traditional Chinese characters.
+Write technical terms in natural Japanese notation (katakana, etc.), and always wrap bare Latin identifiers in backticks.
+After creating or editing documents or scripts, always run the language checker and fix violations as the top priority over any other work.
+When a violation is found, do not rewrite automatically; stop and wait for human confirmation.
+```
+
 ## Components
 
 - `scripts/ja_core.py` — Raw-byte validation core. Strict UTF-8 decoding → NFC normalization → code-point allowlist check (fastest path)

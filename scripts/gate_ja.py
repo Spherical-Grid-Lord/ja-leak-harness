@@ -27,6 +27,8 @@
 #   BLOCK 時、対象ファイルに書き込み禁止フラグ（uchg・内容不変）を付与し、
 #   人手確認（GO）まで編集・保存を構造的に防ぐ。解除は人間が --unlock で行う。
 #   WARN はフラグを付けない（報告のみ・作業継続可）。
+#   クロスプラットフォーム（2026-12-10 追加）: macOS 以外では読み取り専用
+#   権限（0o444・解除時 0o644 復帰）へ安全にフォールバックする。
 #
 # 終了コード: 0 = クリーン / 1 = WARN あり / 2 = BLOCK あり（書き込み禁止・人手 GO 待ち）
 # 監査証跡: 検知時に logs/gate_ja.log へ 1 行追記（対象ファイルには一切書き込まない）
@@ -56,6 +58,9 @@ RUN_WARN = 11   # 11〜12 文字 = WARN
 RUN_BLOCK = 13  # 13 文字以上 = BLOCK
 
 LOG_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'logs', 'gate_ja.log')
+
+# クロスプラットフォーム分岐: chflags（不変フラグ）が使える環境（macOS 等）か
+_USE_CHFLAGS = hasattr(os, 'chflags') and hasattr(stat, 'UF_IMMUTABLE')
 
 def scan_text(text):
     """1 テキストを走査し ((行番号, コード, 標本), ...) を返す。コード = G1a/G1b/G1c/G2/G3w/G3b"""
@@ -129,14 +134,26 @@ def scan_file(path):
     return probs
 
 def lock_file(path):
-    """書き込み禁止フラグ（uchg）を付与。ファイル内容には一切触れない"""
-    st = os.stat(path)
-    os.chflags(path, st.st_flags | stat.UF_IMMUTABLE)
+    """書き込み禁止フラグを付与。ファイル内容には一切触れない
+
+    クロスプラットフォーム対応（2026-12-10 追加）:
+      macOS は chflags の不変フラグ（UF_IMMUTABLE）を使い、
+      非 macOS 環境では読み取り専用権限（0o444）へ安全にフォールバックする。
+      解除時は権限を 0o644 へ戻す（フラグ系は不変フラグの除去）。
+    """
+    if _USE_CHFLAGS:
+        st = os.stat(path)
+        os.chflags(path, st.st_flags | stat.UF_IMMUTABLE)
+    else:
+        os.chmod(path, 0o444)
 
 def unlock_file(path):
     """書き込み禁止フラグを解除（人間 GO 時・--unlock からのみ実行）"""
-    st = os.stat(path)
-    os.chflags(path, st.st_flags & ~stat.UF_IMMUTABLE)
+    if _USE_CHFLAGS:
+        st = os.stat(path)
+        os.chflags(path, st.st_flags & ~stat.UF_IMMUTABLE)
+    else:
+        os.chmod(path, 0o644)
 
 def log_event(path, verdict, probs):
     """検知を logs/gate_ja.log へ 1 行追記（対象ファイルには書き込まない）"""
