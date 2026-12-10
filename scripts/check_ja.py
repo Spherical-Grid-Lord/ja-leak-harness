@@ -133,6 +133,8 @@ this that loop
 tty pty audit policy pypi drift checksum jsonl event protocol
 build kv kb gram ram oom compressor thinking rss ttft tok
 utf bom ssot nfc nfd cwd export health reasoning llm gpu cpu ram rom
+# 2026-12-10: 公開版 README の言語切替リンク用に一般語 3 語を追加
+english japanese readme
 """.split())
 
 def classify(path):
@@ -152,6 +154,8 @@ def latin_words(line):
     s = re.sub(r'/[\w.-]+', ' ', s)   # スラッシュ後のパス区画（/Users, /bin/zsh 等）
     s = re.sub(r'[\w.-]+/', ' ', s)   # スラッシュ前のディレクトリ参照（research/, inbox/ 等）
     s = re.sub(r'</?[A-Za-z][A-Za-z0-9]*[^>]*>', ' ', s)   # HTML タグ（<br> 等=マークアップ）
+    s = re.sub(r'[Uu]\+[0-9A-Fa-f]{4,8}', ' ', s)          # コードポイント表記（U+XXXX 様式）=機械トークン
+    s = re.sub(r'0[xX][0-9A-Fa-f]+', ' ', s)                # 16 進リテラル（0x... 様式）=機械トークン
     return [w for w in LATIN_RE.findall(s) if '/' not in w]
 
 def check_doc_line(line):

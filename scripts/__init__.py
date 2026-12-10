@@ -1,0 +1,1 @@
+"""パッケージ識別子のみの空モジュール（`from scripts.exit_adjust import ...` を可能にする）。"""

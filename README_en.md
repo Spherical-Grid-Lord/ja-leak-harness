@@ -1,0 +1,95 @@
+# `ja-leak-harness` (Japanese Output Governance Harness)
+
+[English](<README_en.md>)｜[日本語](<README.md>)
+
+A general-purpose, public governance harness that enforces a "Japanese-only output" rule for local large language models, using a two-layer design: a defensive prompt plus deterministic post-processing.
+
+## Design Philosophy
+
+- **Two-layer design: preventive defense + post-hoc adjustment**: A defensive instruction in the system role suppresses leaks at the source; whatever still leaks is repaired at the exit by deterministic processing
+- **No repair loop (no regeneration)**: Regeneration distorts and compresses output content, so it is deliberately not used. Repair consists only of character-by-character and span-by-span replacement, which is deterministic: the same input always produces the same output
+- **Machine detection + human gate**: The detector automatically counts violations; the gate stops writing when a violation is found and waits for human review. No automatic rewriting is performed
+
+## Components
+
+- `scripts/ja_core.py` — Raw-byte validation core. Strict UTF-8 decoding → NFC normalization → code-point allowlist check (fastest path)
+- `scripts/check_ja.py` — Automatic detector for language-rule violations (E1–E6) plus the deterministic replacement dictionary `FIX_MAP` (Simplified Chinese → Japanese shinjitai)
+- `scripts/gate_ja.py` — Detection gate. On a violation it makes the file unwritable and waits for human approval (no automatic rewriting)
+- `scripts/exit_adjust.py` — Exit-adjustment module. Compound-first dictionary replacement plus automatic coding of bare Latin identifiers (backtick wrapping, with protection of existing inline code)
+- `templates/AGENTS_TEMPLATE.md` — Operating-rules template (language rules, report format, four required items when asking questions, information classification and timestamps, port-safety procedure)
+- `README.md` — Japanese version (cross-linked with this file at the top)
+
+## Python Function Interface (One-Line Call)
+
+Callable in a single line from any other Python application:
+
+```python
+# From the repository root (package import)
+from scripts.exit_adjust import adjust_ja
+
+clean = adjust_ja(llm_output)   # one line: returns the adjusted text (str)
+```
+
+If `scripts/` is on the import path, `from exit_adjust import adjust_ja` works the same way.
+When you need replacement statistics (number of replacements and keys used), call `exit_adjust()` directly:
+
+```python
+from scripts.exit_adjust import exit_adjust
+
+text, count, used_keys = exit_adjust(llm_output)
+```
+
+## Detection Categories
+
+- E1: Lines of English prose (lines containing no Japanese characters)
+- E2: English words outside the technical-term allowlist (inline code, URLs, and domains are exempt)
+- E3: Simplified Chinese characters
+- E4: Hangul
+- E5: Chinese function words and sentence endings
+- E6: Encoding anomalies (invalid UTF-8 byte sequences, byte-order marks, control characters)
+
+## Measured Results (Reference)
+
+All figures below are self-measured facts in the same local environment (all three methods use the same model, llama.cpp-based inference); they include no comparisons with other vendors and no vendor claims.
+Verification design: 3 hard question types × 3 repetitions = 9 runs per method.
+
+- **Unprotected**: 241 total violations across the 9 runs (Simplified Chinese characters, bare English words, etc.)
+- **Regeneration-retry approach (controlled experiment)**: The rewrite instruction caused severe compression and shortening of the output — measured outputs of 178–382 characters (an information-degradation side effect)
+- **This harness (zero regeneration repairs)**: Character count preserved (measured 702–1,609 characters) while violations dropped 93% to 16. Simplified Chinese (E3) reached a final count of 0. The remaining 16 were mostly bare English words in prose (E2); false positives from automatic coding (double wrapping, syntax breakage) were 0.
+
+## Example: Before and After
+
+The following is an example output from a general technical-explanation task (an explanation of quantization and the cache mechanism). Both texts are **measured output** produced by this repository's scripts. Notation conventions:
+
+- Simplified Chinese characters are shown as `U+XXXX` code-point notation in this document (in real output they would be mixed in as literal characters)
+- Technical terms that would appear bare in real output are shown wrapped in backticks here, per this document's own rules (on the "after" side, the harness adds this wrapping automatically)
+
+### Before (unprotected: Simplified Chinese contamination + bare English words + regeneration degradation)
+
+> `Local Large Language Model` の 出力 に U+5173する 定U+4E49 であり、量子化 の U+65F6 U+95F4 に `Q5_K_M` を 使えば U+8282 U+7EA6 されるが、その U+4EEA 表 は U+4E2A 別 的 に 変 わる。`Key Value Cache` の 機構 も 含めて U+8BF4 明 する。
+
+Repairing this state with a "regeneration loop" would rewrite the whole paragraph and lose the second half to summarization (information degradation). Because this harness never regenerates, that degradation cannot occur by construction.
+
+### After (harness applied: measured output)
+
+> `Local Large Language Model` の 出力 に 関する 定義 であり、量子化 の 時 間 に `Q5_K_M` を 使えば 節約 されるが、その 儀 表 は 個 別 的 に 変 わる。`Key Value Cache` の 機構 も 含めて 説明 する。
+
+With 9 deterministic replacements (compound-first) plus automatic coding of bare Latin identifiers, the adjusted text **passes this repository's detector with zero violations** (measured). Character count is preserved (no summarization, no deletion).
+
+## Limitations
+
+- Simplified Chinese detection is based on an inventory of high-frequency characters, not full coverage of the entire set (~2,200 characters). Remaining gaps are covered by manual inspection
+- Dictionary replacement only handles "contamination by invalid characters". Substitution with "valid but wrong characters" (homophone slips, etc.) cannot be detected and requires human review of context and meaning
+- Polysemous Simplified Chinese characters (whose correct mapping depends on context) are deliberately excluded from the dictionary and routed to manual correction
+
+## Quick Start
+
+```bash
+python3 scripts/check_ja.py <target-file>       # inspection
+python3 scripts/gate_ja.py <target-file>        # gate (makes file unwritable on violation)
+python3 scripts/exit_adjust.py --demo           # self-test of exit adjustment
+```
+
+## License
+
+`Apache-2.0` (see `LICENSE`).

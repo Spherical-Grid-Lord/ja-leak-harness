@@ -78,6 +78,23 @@ def exit_adjust(text):
     return out, count, used
 
 
+def adjust_ja(text):
+    """1 行呼び出しインターフェース: 調整後のテキスト（str）のみを返す。
+
+    使い方（リポジトリルートから）:
+        from scripts.exit_adjust import adjust_ja
+        clean = adjust_ja(llm_output)
+
+    使い方（scripts/ を import 経路に入れた場合）:
+        from exit_adjust import adjust_ja
+        clean = adjust_ja(llm_output)
+
+    統計情報（置換数・使用キー）が必要な場合は exit_adjust() を直接呼ぶ。
+    """
+    out, _, _ = exit_adjust(text)
+    return out
+
+
 def _demo():
     """自己テスト: 既知の違反入力が正しく修復されることを確認する"""
     cases = [
@@ -113,6 +130,10 @@ def _demo():
         if not passed:
             print(f"  入力: {src}")
             print(f"  出力: {once}")
+    # 1 行呼び出しインターフェース（adjust_ja）の動作確認
+    probe = "定義と" + "\u77e5\u9053" + "。"
+    assert adjust_ja(probe) == exit_adjust(probe)[0] and isinstance(adjust_ja("テスト"), str)
+    print("[OK] adjust_ja 1 行呼び出し（str を返す）")
     # 既知の簡体字熟語が FIX_MAP に実在することの確認（コードポイント表記で統一）
     for compound in ("\u77e5\u9053", "\u5b9a\u4e49"):
         assert compound in FIX_MAP, f"FIX_MAP に {compound} が不在"
