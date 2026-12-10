@@ -50,8 +50,8 @@ text, count, used_keys = exit_adjust(llm_output)
 
 ## Measured Results (Reference)
 
-All figures below are self-measured facts in the same local environment (all three methods use the same model, llama.cpp-based inference); they include no comparisons with other vendors and no vendor claims.
-Verification design: 3 hard question types × 3 repetitions = 9 runs per method.
+All figures below are self-measured facts in the same local environment (a 35B-class local LLM with fixed sampling at `temperature=0.2` and `top_p=0.9`; all three methods use the same model); they include no comparisons with other vendors and no vendor claims.
+Verification design: from a baseline of all 12 questions × 3 repetitions = 36 runs, we extracted the 3 hardest question types where violations concentrated, × 3 repetitions = 9 runs in total, and measured them (9 runs per method).
 
 - **Unprotected**: 241 total violations across the 9 runs (Simplified Chinese characters, bare English words, etc.)
 - **Regeneration-retry approach (controlled experiment)**: The rewrite instruction caused severe compression and shortening of the output — measured outputs of 178–382 characters (an information-degradation side effect)
