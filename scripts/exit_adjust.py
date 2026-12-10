@@ -37,7 +37,7 @@ _spec.loader.exec_module(_cj)
 FIX_MAP = _cj.FIX_MAP
 
 # E2 救済用のパターン
-QUANT_RE = re.compile(r'\b[QI]\d+_[A-Z0-9_]+\b')          # 量子化ラベル（`Q5_K_M`・`IQ3_S` 様式）
+QUANT_RE = re.compile(r'\b[QI]Q?\d+_[A-Z0-9_]+\b')         # 量子化ラベル（`Q5_K_M`・`IQ3_S` 様式。IQ 2 字接頭も対応）
 ENGLISH_RUN_RE = re.compile(r'\b(?:[A-Z][a-z]+\s+){2,}[A-Z][a-z]+\b')  # 連続英単語（3 語以上）
 INLINE_CODE_RE = re.compile(r'`[^`]*`')                    # 既存インラインコード（二重包囲防止の保護対象）
 
@@ -104,8 +104,8 @@ def _demo():
         ("熟語優先（1 文字キーより熟語が先に適用される）",
          "\u5b9a\u4e49\u3068" + "\u77e5\u9053" + "。",
          "定義と知る。"),
-        ("簡体字 1 文字の置換",
-         "儀式と一個の入力。",
+        ("簡体字 1 文字の置換（盲点文字 2 字を含む）",
+         "\u4eea\u5f0f\u3068\u4e00\u4e2a\u306e\u5165\u529b\u3002",
          "儀式と一個の入力。"),
         ("量子化ラベルの包囲",
          "量子化は Q5_K_M と IQ3_S を使う。",

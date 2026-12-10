@@ -4,6 +4,8 @@
 
 A general-purpose, public governance harness that enforces a "Japanese-only output" rule for local large language models, using a two-layer design: a defensive prompt plus deterministic post-processing.
 
+There is still room for improvement, but it achieved a measured 93% reduction, so it is published. Please try it and share your feedback.
+
 ## Design Philosophy
 
 - **Two-layer design: preventive defense + post-hoc adjustment**: A defensive instruction in the system role suppresses leaks at the source; whatever still leaks is repaired at the exit by deterministic processing
@@ -16,6 +18,7 @@ A general-purpose, public governance harness that enforces a "Japanese-only outp
 - `scripts/check_ja.py` — Automatic detector for language-rule violations (E1–E6) plus the deterministic replacement dictionary `FIX_MAP` (Simplified Chinese → Japanese shinjitai)
 - `scripts/gate_ja.py` — Detection gate. On a violation it makes the file unwritable and waits for human approval (no automatic rewriting)
 - `scripts/exit_adjust.py` — Exit-adjustment module. Compound-first dictionary replacement plus automatic coding of bare Latin identifiers (backtick wrapping, with protection of existing inline code)
+- `scripts/selftest.py` — End-to-end self-test (detect → fix → re-detect, plus idempotence check; deterministic, no LLM required)
 - `templates/AGENTS_TEMPLATE.md` — Operating-rules template (language rules, report format, four required items when asking questions, information classification and timestamps, port-safety procedure)
 - `README.md` — Japanese version (cross-linked with this file at the top)
 
@@ -88,6 +91,7 @@ With 9 deterministic replacements (compound-first) plus automatic coding of bare
 python3 scripts/check_ja.py <target-file>       # inspection
 python3 scripts/gate_ja.py <target-file>        # gate (makes file unwritable on violation)
 python3 scripts/exit_adjust.py --demo           # self-test of exit adjustment
+python3 scripts/selftest.py                     # end-to-end self-test (detect -> fix -> re-detect)
 ```
 
 ## License
